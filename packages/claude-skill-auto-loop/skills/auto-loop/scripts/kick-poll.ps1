@@ -1,16 +1,20 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
   ダッシュボードの即時実行の印（指令リポジトリの state/kick/<agentId>.json）を見に行き、あれば kick.ps1 -Trigger now を呼ぶ。
 .DESCRIPTION
   タスク AutoLoopKickPoll（install.ps1 -EnableKick で登録。kick.pollMinutes 分ごと。既定 3 分）が起動する。利用枠（トークン）を使わない。
     1. kick.enabled が true で、kick.pollMinutes が 0 より大きい（-DryRun では見ない）
+    1a. 作業中のセッションがあれば、hold-awake.ps1 を（見回りの間隔 × 2 + 2）分ぶん起動し直し、PC のスリープを止める（kick.holdAwake）
+    1a2. 直近のスリープ（入った時刻・理由・復帰）をイベント ログから読み、新しければ PC の状況の lastSleep とログ（[sleep]）に書く（kick.recordSleep）
     1b. 利用率（ステータスラインが書いた state/usage.json）の % か解除時刻が、PC の状況（state/pcs/<agentId>.json の usage）と違えば、
        usage だけを書き換えて push する（Update-PcUsage。kick.ps1 の判断を待たずに、ダッシュボードに今の値を届ける）
     1c. この PC で手を動かしているセッションが担当しているタスク（進行中の印。Get-RunningTasks）が、PC の状況の running と違えば、
        running だけを書き換えて push する（Update-PcRunning。ダッシュボードの「Claude 実行中」）
     2. git ls-remote で指令リポジトリの先頭のコミットを見る（軽い）。前に見たものと同じで、手元に印も無ければ、何もせずに終わる（ログも書かない）
     3. 変わっていれば取り込む（作業ツリーに書きかけがあっても autostash で保つ。Update-ControlRepo）
+    3b. 自動処理（Invoke-TaskAutomation。Claude を使わない）: 完了から kick.archiveAfterDays 日経ったタスクを archived に、
+       依存（depends）の「完了」の条件を満たしたタスクを done にする。先頭が変わったときと、前に行ってから 60 分経ったとき
     4. 自分宛ての印があれば、kick.ps1 -Trigger now を別のプロセスで呼ぶ。印を消すか残すかは kick.ps1 が決める
        （起こした・起こせない理由が続くものは消す。ほかのセッションが動いている・上限の解除待ちは残して、次の見回りでやり直す）
   遅れは、最大で kick.pollMinutes 分 + セッションの起動の数十秒。
@@ -18,7 +22,7 @@
 .PARAMETER DryRun
   判断だけを表示する（取り込みはする。kick.ps1 も -DryRun で呼ぶ。見た先頭のコミットは記録しない）
 .PARAMETER SkipSystemChecks
-  kick.ps1 に渡す（試験用）
+  kick.ps1 に渡す（試験用）。1a・1a2（実機のプロセス・イベント ログを見る）も飛ばす
 .EXAMPLE
   pwsh -NoProfile -File kick-poll.ps1 -DryRun
 #>
@@ -38,6 +42,36 @@ $stateFile = Join-Path (Get-LoopHome) 'state/kick-poll.json'
 $repo = [string]$cfg.controlRepoPath
 $reqFile = Join-Path $repo "state/kick/$([string]$cfg.agentId).json"
 
+# 1a. 作業中のセッションがあれば、次の見回りまで PC のスリープを止める（kick.holdAwake。20261205-loopkit-check-sleep-timing）。
+#     Claude Code は作業中でもスリープを止めないので、タイマーで起こされた PC は、ほかの仕組みの抑止が解けた直後に眠る（無人のスリープ）。
+#     抑止の長さは見回りの間隔の 2 倍 + 2 分（見回りが 1 回飛んでも切れない）。作業中のセッションが無くなれば、そこで延ばさず、切れたあとは Windows の設定どおり
+if ($kick.holdAwake -and $IsWindows -and -not $SkipSystemChecks -and (Get-Process -Name 'claude' -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+    $busy = Get-BusySessions -ProjectsDir (Get-ClaudeProjectsDir) -BusyMinutes ([double]$kick.busyMinutes) -LongToolMinutes ([double]$kick.longToolMinutes)
+    if ($busy.Working.Count -gt 0) {
+        $holdMinutes = [int][math]::Min(240, [math]::Ceiling([double]$kick.pollMinutes * 2 + 2))
+        $w = $busy.Working[0]
+        $what = "$($w.Project) の $($w.SessionId.Substring(0, [math]::Min(8, $w.SessionId.Length)))$(if ($busy.Working.Count -gt 1) { " ほか $($busy.Working.Count - 1) 件" })"
+        if ($DryRun) { Write-Output "INFO 作業中のセッションがある（$what）。$holdMinutes 分スリープを止める（DryRun なので止めない）" }
+        else {
+            $already = [bool](Get-CimInstance Win32_Process -Filter "Name like 'p%sh%.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*hold-awake.ps1*' } | Select-Object -First 1)
+            $shell = (Get-Process -Id $PID).Path
+            Start-Process -FilePath $shell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $PSScriptRoot 'hold-awake.ps1')`"", '-Minutes', $holdMinutes)
+            if (-not $already) { Write-LoopLog 'kick-poll' "作業中のセッションがある（$what）。スリープを止める（$holdMinutes 分。見回りのたびに延ばす）" }
+        }
+    }
+}
+
+# 1a2. 直近のスリープを記録する（kick.recordSleep。入った時刻が前と同じなら何もしない。usage を書き換える 1b より先に）
+if ($kick.recordSleep -and -not $SkipSystemChecks) {
+    $sr = try { Update-PcSleep $cfg -NoWrite:$DryRun } catch { [pscustomobject]@{ Result = "failed: $($_.Exception.Message)"; Record = $null } }
+    if ($sr.Record -and $sr.Result -ne 'unchanged') {
+        $line = Format-SleepRecord $sr.Record
+        if ($DryRun) { Write-Output "INFO スリープ: $line（$($sr.Result)）" }
+        else { Write-LoopLog 'sleep' "$line（PC の状況: $($sr.Result)）" }
+    }
+    elseif ($sr.Result -like 'failed*') { Write-LoopLog 'kick-poll' "スリープの記録に失敗: $($sr.Result)" }
+}
+
 # 2. 先頭のコミットが変わったか
 $last = ''
 if (Test-Path -LiteralPath $stateFile) { try { $last = [string]([IO.File]::ReadAllText($stateFile, $utf8) | ConvertFrom-Json).head } catch { } }
@@ -50,6 +84,10 @@ if ($remote) {
     elseif ($ls.Code -ne 0) { Write-LoopLog 'kick-poll' "指令リポジトリの先頭を見られなかった: $($ls.Text.Trim())" }
 }
 $changed = [bool]($head -and $head -ne $last)
+# 3b の自動処理を前に行った時刻（アーカイブは日数で決まるので、先頭が変わらなくても 60 分ごとに見る）
+$autoAt = $null
+if (Test-Path -LiteralPath $stateFile) { try { $autoAt = [datetimeoffset]::Parse([string]([IO.File]::ReadAllText($stateFile, $utf8) | ConvertFrom-Json).autoAt, [Globalization.CultureInfo]::InvariantCulture) } catch { } }
+$autoDue = (-not $autoAt) -or (([datetimeoffset]::Now - $autoAt).TotalMinutes -ge 60)
 
 # 1b. 利用率を PC の状況に反映する（先頭が変わっていなくても。変わったときだけ書く）
 $ur = Update-PcUsage $cfg -NoWrite:$DryRun
@@ -61,7 +99,7 @@ $rr = try { Update-PcRunning $cfg -Running @(Get-RunningTasks -BusyMinutes ([dou
 if ($DryRun) { Write-Output "INFO 実行中のタスク: $rr" }
 elseif ($rr -like 'written-local*' -or $rr -like 'failed*') { Write-LoopLog 'kick-poll' "実行中のタスクを PC の状況に反映: $rr" }
 
-if (-not $changed -and -not (Test-Path -LiteralPath $reqFile)) {
+if (-not $changed -and -not $autoDue -and -not (Test-Path -LiteralPath $reqFile)) {
     if ($DryRun) { Write-Output "SKIP 指令リポジトリの先頭は前と同じ（$(if ($head) { $head.Substring(0, 7) } else { '不明' })）で、即時実行の印も無い" }
     exit 0
 }
@@ -72,7 +110,20 @@ if ($changed) {
     if (-not $u.Ok) { Write-LoopLog 'kick-poll' "取り込めなかった（$($u.Reason)）。手元の版で判断する" }
     elseif (-not $DryRun) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $stateFile) | Out-Null
-        [IO.File]::WriteAllText($stateFile, ([ordered]@{ head = $head; checkedAt = (Get-NowIso) } | ConvertTo-Json), $utf8)
+        [IO.File]::WriteAllText($stateFile, ([ordered]@{ head = $head; checkedAt = (Get-NowIso); autoAt = $(if ($autoAt) { $autoAt.ToString('yyyy-MM-ddTHH:mm:sszzz') } else { '' }) } | ConvertTo-Json), $utf8)
+    }
+}
+
+# 3b. 自動処理（アーカイブ・依存の完了。20261205-loop-control-archive-dependence）
+if ($changed -or $autoDue) {
+    $auto = try { @(Invoke-TaskAutomation $cfg -ArchiveAfterDays ([double]$kick.archiveAfterDays) -NoWrite:$DryRun) } catch { @("failed: $($_.Exception.Message)") }
+    if ($DryRun) { foreach ($a in $auto) { Write-Output "INFO 自動処理: $a" } }
+    else {
+        foreach ($a in $auto) { Write-LoopLog 'auto' $a }
+        New-Item -ItemType Directory -Force (Split-Path -Parent $stateFile) | Out-Null
+        $st = [ordered]@{ head = $last; checkedAt = ''; autoAt = (Get-NowIso) }
+        if (Test-Path -LiteralPath $stateFile) { try { $o = [IO.File]::ReadAllText($stateFile, $utf8) | ConvertFrom-Json; $st.head = [string]$o.head; $st.checkedAt = [string]$o.checkedAt } catch { } }
+        [IO.File]::WriteAllText($stateFile, ($st | ConvertTo-Json), $utf8)
     }
 }
 
