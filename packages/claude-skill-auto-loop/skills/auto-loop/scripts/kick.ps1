@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
   起動時（ログオン時）・スリープ解除時に、やることがあれば新しいウィンドウで Claude Code のセッションを起こす。
@@ -14,9 +14,12 @@
        利用者の入力待ち / 上限の解除待ち / kick.busyMinutes 分より長く書かれていない）は数えない（Get-BusySessions）
     6. 前に起こしてから kick.minIntervalHours 時間が過ぎている（週の解除時刻の起動 -Trigger weekly では見ない）
     7. やることがある: 自分が担当の doing（ダッシュボードで回答がそろうと waiting から doing に戻る）/ 回答の届いた waiting・review・blocked / 自分に合う ready / 受付の未整理（work）。
+       review は、最後に書いたのが自分でも、成果物の PR / MR がすべてマージ済み・閉じていれば数える（gh pr view / glab mr view。GitHub の画面でマージしたとき。Test-ReviewSettled）。
        同じアカウントのほかのエージェントが緊急・単独のタスクを doing なら、緊急の ready が無い限り起こさない（AGENTS.md 7.3。Get-ExclusiveTasks）。
        どれも無ければ、手が空いたときの作業（idle。kick.idle が true で、前の idle から kick.idleMinIntervalHours 時間が過ぎているとき）
   起こしたセッションは /auto-loop next を実行する（指令リポジトリの AGENTS.md「7. 着手の順」）。
+  Claude in Chrome（kick.chrome = task。既定）: 即時実行の指定のタスク、または起こすきっかけのタスク（自分の doing・回答の届いたもの・着手できる ready）に
+  chrome: true があれば --chrome で、無ければ --no-chrome で起こす（手が空いたときの作業も --no-chrome）。kick.chrome = inherit なら、どちらも付けない。Get-KickChromeMode
   あわせて、kick.weeklyAtReset が true なら、週の上限の解除時刻（記録の resetsAt か kick.weeklyResetAt）を調べ、
   タスク AutoLoopKickWeekly の時刻が違っていれば登録し直す（1 の前に行う。DryRun では表示だけ）。
   2 のあと、auto-resume-global が再開して動いているセッション（state/running/<ID>.json）に、判断待ち・完了で終わらせる見張り（close-watch.ps1）を付ける
@@ -170,7 +173,7 @@ if ($Trigger -eq 'now') {
     #     （エスカレーション。見送らない）。この PC が忙しい・無効のときも回す。回された依頼（escalatedFrom あり）は、もう回さない
     if ($req.task) {
         $null = Update-ControlRepo $cfg
-        $rt0 = @(Get-LoopTasks $cfg | Where-Object { $_.id -eq [string]$req.task -and $_.status -notin @('done', 'dropped', 'draft') }) | Select-Object -First 1
+        $rt0 = @(Get-LoopTasks $cfg | Where-Object { $_.id -eq [string]$req.task -and $_.status -notin @('done', 'dropped', 'archived', 'draft') }) | Select-Object -First 1
         $to = if ($rt0) { Get-KickEscalationTarget -Me $me -Task $rt0 } else { '' }
         $already = $false
         try { $already = [bool]([IO.File]::ReadAllText($req.path, $utf8) | ConvertFrom-Json).escalatedFrom } catch { }
@@ -306,7 +309,7 @@ $pullNote += $idleNote
 $allTasks = @(Get-LoopTasks $cfg)
 # 一時停止（paused）のタスクは、やることに数えない（着手・再開・即時実行のどれでも起こさない）
 $tasks = @($allTasks | Where-Object { -not $_.paused })
-$pausedCount = @($allTasks | Where-Object { $_.paused -and $_.status -notin @('done', 'dropped') }).Count
+$pausedCount = @($allTasks | Where-Object { $_.paused -and $_.status -notin @('done', 'dropped', 'archived') }).Count
 $repo = [string]$cfg.controlRepoPath
 # keep_session のタスクで、印のセッションのプロセスがまだ動いているものは、そのセッションが続ける（新しいセッションを起こして取り合わない）
 $heldByKept = @()
@@ -317,21 +320,30 @@ foreach ($kt in @($tasks | Where-Object { $_.keepSession -and $_.claimedBy -eq $
 $tasks = @($tasks | Where-Object { $_.id -notin $heldByKept })
 $doing = @($tasks | Where-Object { $_.claimedBy -eq $me -and $_.status -eq 'doing' })
 $answered = @()
+$mergedIds = @()
 foreach ($t in @($tasks | Where-Object { $_.claimedBy -eq $me -and $_.status -in @('waiting', 'review', 'blocked') })) {
     # 最後にこのファイルを書いたのが自分でなければ、利用者（か別の書き手）が回答・決定を書いた見込み
     $subject = (Invoke-Git $repo @('log', '-1', '--format=%s', '--', (Get-RelPath $repo $t.path))).Text.Trim()
-    if ($subject -and -not $subject.StartsWith("[$me]")) { $answered += $t }
+    if ($subject -and -not $subject.StartsWith("[$me]")) { $answered += $t; continue }
+    # マージ待ち（review）は、成果物の PR / MR がすべてマージ済み・閉じていれば、エージェントの番（GitHub の画面でマージしたときなど。
+    # 指令リポジトリには何も書かれないので、PR の実物を見る）。起こしたセッションが next の手順 3 で確かめて解放する
+    if ($t.status -eq 'review') {
+        $rs = Test-ReviewSettled $t.path
+        if ($rs.Settled) { $answered += $t; $mergedIds += $t.id }
+    }
 }
-$ready = @($tasks | Where-Object { $_.status -eq 'ready' -and -not $_.claimedBy -and (Test-LoopAssignee $me $_.assignee) })
+# 依存（depends）の「開始」の条件を満たしていない ready は、着手できるものに数えない
+$depAll = @(Get-LoopTasks $cfg -IncludeArchive)
+$ready = @($tasks | Where-Object { $_.status -eq 'ready' -and -not $_.claimedBy -and (Test-LoopAssignee $me $_.assignee) -and -not (Get-DependencyState $_ $depAll).StartBlocked })
 $inbox = Get-InboxSummary $cfg
 $urgent = @($ready | Where-Object { $_.priority -eq 'urgent' }).Count + $inbox.Urgent
-$summary = "doing=$($doing.Count) 回答あり=$($answered.Count) ready=$($ready.Count) 受付=$($inbox.Count) 緊急=$urgent$(if ($pausedCount) { " 一時停止=$pausedCount" })$(if ($heldByKept.Count) { " 保つセッションが担当=$($heldByKept -join ',')" })"
+$summary = "doing=$($doing.Count) 回答あり=$($answered.Count)$(if ($mergedIds.Count) { "（うちマージ済み=$($mergedIds -join ',')）" }) ready=$($ready.Count) 受付=$($inbox.Count) 緊急=$urgent$(if ($pausedCount) { " 一時停止=$pausedCount" })$(if ($heldByKept.Count) { " 保つセッションが担当=$($heldByKept -join ',')" })"
 
 # 即時実行でタスクの指定があれば、そのタスクが着手・再開できるものかを見る（できなければ印を消して見送る）
 $reqTask = ''
 if ($script:request -and $script:request.task) {
     if (@($allTasks | Where-Object { $_.id -eq [string]$script:request.task -and $_.paused }).Count) { Skip "即時実行の指定のタスク $($script:request.task) は一時停止中（paused）" }
-    $rt = @($tasks | Where-Object { $_.id -eq [string]$script:request.task -and $_.status -notin @('done', 'dropped', 'draft') })
+    $rt = @($tasks | Where-Object { $_.id -eq [string]$script:request.task -and $_.status -notin @('done', 'dropped', 'archived', 'draft') })
     $rt = @($rt | Where-Object { $_.claimedBy -eq $me -or (-not $_.claimedBy -and (Test-LoopAssignee $me $_.assignee)) })
     if ($rt.Count -eq 0) { Skip "即時実行の指定のタスク $($script:request.task) は、自分が着手・再開できるものでない（無い・完了・ほかの担当・assignee が違う）" }
     $reqTask = [string]$script:request.task
@@ -370,6 +382,10 @@ elseif ($kick.idle) {
 }
 if (-not $kind) { Skip "やることが無い（$summary）$pullNote" }
 
+# Claude in Chrome は、chrome: true のタスクのために起こすときだけ有効にする（kick.chrome。Get-KickChromeMode）
+$chromeSel = Get-KickChromeMode $kick $kind (@($doing) + @($answered) + @($ready)) $reqTask $allTasks
+if ($chromeSel.Mode) { $summary += " chrome=$($chromeSel.Mode)$(if ($chromeSel.Tasks.Count) { "（$($chromeSel.Tasks -join ',')）" })" }
+
 if ($DryRun) {
     Write-LoopLog 'kick' "DryRun: $kind を起こす判断（$summary）$pullNote"
     Write-Output "KICK $kind（DryRun。起こさない）: $summary$pullNote"
@@ -380,7 +396,7 @@ if ($DryRun) {
 $sessionId = [guid]::NewGuid().ToString()
 $launcher = Join-Path $PSScriptRoot 'kick-session.ps1'
 $shell = if ($arCfg.PSObject.Properties['shellPath'] -and $arCfg.shellPath -and (Test-Path -LiteralPath $arCfg.shellPath)) { [string]$arCfg.shellPath } else { (Get-Process -Id $PID).Path }
-$psArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -SessionId $sessionId -Kind $kind$(if ($reqTask) { " -Task $reqTask" })"
+$psArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -SessionId $sessionId -Kind $kind$(if ($reqTask) { " -Task $reqTask" })$(if ($chromeSel.Mode) { " -Chrome $($chromeSel.Mode)" })$(if ($chromeSel.Tasks.Count) { " -ChromeTasks $($chromeSel.Tasks -join ',')" })"
 $wt = if ($arCfg.PSObject.Properties['terminalPath']) { [string]$arCfg.terminalPath } else { '' }
 if (-not ($wt -and (Test-Path -LiteralPath $wt))) {
     $wtCmd = Get-Command wt.exe -ErrorAction SilentlyContinue
