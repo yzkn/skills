@@ -30,6 +30,44 @@ cp hooks/japanese-guard.ps1 .claude/hooks/
 その後 `.claude/settings.json` に同梱の `settings.snippet.json` の内容をマージする。
 **`.ps1` は UTF-8 BOM 付きで保存する**（BOM が無いと PowerShell 5.1 が cp932 として読み、日本語を含む行で構文エラーになる）。
 
+### 原典の Python 版をユーザーレベル（`~/.claude`）に入れる場合
+
+全プロジェクトで効かせたいときは、この移植版ではなく原典 [minorun365/claude-code-japanese-guard](https://github.com/minorun365/claude-code-japanese-guard)（Apache-2.0）の Python 版を `~/.claude/hooks/` に入れる方が手早い。原典は Stop に加えて、デスクトップアプリの「次の一手」の箱（`wrap_up` ツール）も PreToolUse で検査する。**両方を入れると判定が二重になるので、どちらか一方にする。**
+
+手順は原典の README のとおりだが、Windows では次の 2 点を変える（2026-12-10、原典のコミット `4434ef4` で確認）。
+
+- **`python -X utf8` で起動する**: 原典は stdin / stdout を既定の文字コードで扱うため、UTF-8 モードが無効な Windows では cp932 で読み書きし、差し戻しの理由文が化ける
+- **コマンドに `python` を付ける**: Windows では shebang と実行権限が効かない
+
+```sh
+git clone --depth 1 https://github.com/minorun365/claude-code-japanese-guard.git <作業用ディレクトリ>/japanese-guard
+# 中身（外部送信・サブプロセス起動の有無）を読んでから置く
+cp <作業用ディレクトリ>/japanese-guard/hooks/japanese-guard.py ~/.claude/hooks/
+```
+
+**スクリプトを置いてから** `~/.claude/settings.json` の既存の配列に 1 件ずつ足す（スクリプトが無いまま登録すると、`python` が終了コード 2 で終わり、Stop フックとして応答の終了を止めてしまう）。
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "python -X utf8 \"$HOME/.claude/hooks/japanese-guard.py\"", "timeout": 30 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "mcp__.*__wrap_up", "hooks": [ { "type": "command", "command": "python -X utf8 \"$HOME/.claude/hooks/japanese-guard.py\"", "timeout": 30 } ] }
+    ]
+  }
+}
+```
+
+確認: 次のコマンドで `"decision": "block"` と日本語の理由文が返れば正常。新しく開いたセッションから有効になる。
+
+```sh
+printf '%s' '{"hook_event_name":"Stop","last_assistant_message":"This is a long English answer that should be blocked."}' | python -X utf8 "$HOME/.claude/hooks/japanese-guard.py"
+```
+
+原典のテストは `PYTHONUTF8=1 python <作業用ディレクトリ>/japanese-guard/tests/test_japanese_guard.py` で流せる（子プロセスにも UTF-8 モードを引き継ぐため、環境変数で指定する）。
+
 ## 収録ファイル
 
 - `hooks/HOOK-SPEC.md`（9.6 KB）
