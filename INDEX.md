@@ -8,19 +8,19 @@
 
 | 種別                                             | パッケージ数 |
 | ------------------------------------------------ | -----------: |
-| Claude Code スキル                               |           63 |
+| Claude Code スキル                               |           65 |
 | Claude Code サブエージェント                     |           21 |
 | Claude Code ルール（CLAUDE.md から読み込む規約） |           16 |
 | Claude Code フック                               |            5 |
 | 共有スクリプト                                   |            9 |
 | Git フック                                       |            1 |
-| **合計**                                         |      **115** |
+| **合計**                                         |      **117** |
 
 ## 公開区分
 
 | 区分                   | 件数 | 意味                                                                       |
 | ---------------------- | ---: | -------------------------------------------------------------------------- |
-| 🟢 公開可（独自）       |   79 | 切り出し元の Apache-2.0 を継承。著作権表示は Copyright 2026 YA（記入済み） |
+| 🟢 公開可（独自）       |   81 | 切り出し元の Apache-2.0 を継承。著作権表示は Copyright 2026 YA（記入済み） |
 | 🟢 公開可（第三者由来） |   36 | permissive。原典 LICENSE の同梱と帰属表示が必須                            |
 
 ## Claude Code スキル
@@ -57,12 +57,14 @@
 | [`claude-skill-grill`](packages/claude-skill-grill/)                                               | `.claude/skills/grill/`                                  | 🟢 第三者由来 |          2 | 作業開始前に計画・設計・要求を 1 問ずつの質問で精緻化する。「質問攻めにして」「壁打ちして」「計画を詰めて」で自動適用。/grill [トピック]。設計判断の記録は /record adr。                                                                     |
 | [`claude-skill-handoff`](packages/claude-skill-handoff/)                                           | `.claude/skills/handoff/`                                | 🟢 第三者由来 |          3 | 現在の会話を、別セッション・別担当が続きを引き継げる文書に圧縮する。「引き継ぎ資料を作って」「別のセッションに渡したい」で自動適用。/handoff [次にやること]。不変の証跡は record、リミット中断からの復帰は auto-resu                         |
 | [`claude-skill-improve-animations`](packages/claude-skill-improve-animations/)                     | `.claude/skills/_disabled/improve-animations/`           | 🟢 第三者由来 |          4 | シニアモーションアドバイザーとしてコードベースのアニメーション・モーション実装を調査し、優先順位付けされた監査結果と、他のエージェント（または安価なモデル）が実行できる自己完結型の実装計画を作成する。ソースコードに対しては読み取り専用 — |
+| [`claude-skill-it-pro-writing-jp`](packages/claude-skill-it-pro-writing-jp/)                       | `.claude/skills/it-pro-writing-jp/`                      | 🟢 独自       |         11 | 日本語の IT 技術文書を作成、校正、推敲、査読する。Microsoft の日本語スタイルガイドを基準に、用語、表記、文の組み立てを整える。「日本語を校正して」「表記を統一して」で自動適用。検査スクリプトを同梱 |
 | [`claude-skill-lint`](packages/claude-skill-lint/)                                                 | `.claude/skills/lint/`                                   | 🟢 独自       |          2 | コーディング規約への準拠をチェックする。静的解析ツールを優先実行し、ツールで検出できない点を補足する。「lint して」「規約チェックして」で自動適用。構造的レビューは /project-code-review。                                                   |
 | [`claude-skill-long-run`](packages/claude-skill-long-run/)                                         | `.claude/skills/long-run/`                               | 🟢 独自       |         10 | 5 時間のセッションリミットを超えうる長時間処理を、OS 側に detach した自走・再開可能なジョブとして起動する。「セッションが切れても続く形で走らせて」「時間のかかるビルドを流して」で自動適用。/long-run <コマンド> [-                         |
 | [`claude-skill-natural-japanese`](packages/claude-skill-natural-japanese/)                         | `.claude/skills/natural-japanese/`                       | 🟢 第三者由来 |         24 | 日本語の自然さ・読みやすさを lint で機械検出して直す。「AI っぽくない日本語にして」「読みやすく直して」で自動適用。/natural-japanese [write\|score] [quick\|full] <対象>。社内文書の型と表                                                   |
 | [`claude-skill-newcomer-guide`](packages/claude-skill-newcomer-guide/)                             | `.claude/skills/newcomer-guide/`                         | 🟢 独自       |          3 | 社内文書を、IT や業務の知識がない新人でもわかるレベルまで噛み砕いて解説する。「わかりやすく説明して」「噛み砕いて」「読んでも意味がわからない」など理解が目的の依頼で発動。/newcomer-guide [テキストまたはパス]。                            |
 | [`claude-skill-office`](packages/claude-skill-office/)                                             | `.claude/skills/office/`                                 | 🟢 独自       |          1 | Word・Excel・PowerPoint・PDF の読み書きを行う。「Excel を読んで」「Word に書いて」「PowerPoint を作って」等の製品名、または .docx / .xlsx / .pptx / .csv / .pdf                                                                              |
 | [`claude-skill-office-pandoc`](packages/claude-skill-office-pandoc/)                               | `.claude/skills/office-pandoc/`                          | 🟢 独自       |          2 | Markdown を pandoc で Word（.docx）/ PowerPoint（.pptx）へ一括変換する。「Word に変換して」「設計書を納品用 Word にして」で自動適用。/office-pandoc <入力md> [--t                                                                            |
+| [`claude-skill-pii-mask`](packages/claude-skill-pii-mask/)                                         | `.claude/skills/pii-mask/`                               | 🟢 独自       |         13 | テキスト・CSV・TSV・Markdown・ログの個人情報と機微情報を、LLM に渡さずローカルのスクリプトで仮名化し、対応表から復元する。「個人情報をマスクして」「匿名化して」で自動適用 |
 | [`claude-skill-pretty-mermaid`](packages/claude-skill-pretty-mermaid/)                             | `.claude/skills/pretty-mermaid/`                         | 🟢 第三者由来 |         16 | 既存の Mermaid 記法を静的な SVG に描画する。主用途は design/ の図を Word・PowerPoint・PDF の納品物へ載せること。「Mermaid を画像にして」「納品用に図を焼き込んで」で自動適用。/pretty-                                                       |
 | [`claude-skill-project-code-review`](packages/claude-skill-project-code-review/)                   | `.claude/skills/project-code-review/`                    | 🟢 独自       |          1 | 実装フェーズのコードレビュー（本プロジェクト規約準拠）。「コードレビューして」「このコード見て」「PR チェックして」で自動適用。規約の機械的チェックは /lint、設計原則は /se-principles。組み込みの /code-revi                                |
 | [`claude-skill-project-dashboard`](packages/claude-skill-project-dashboard/)                       | `.claude/skills/project-dashboard/`                      | 🟢 独自       |          1 | プロジェクトの現在状況（フェーズ進捗・WBS・課題・意思決定・未確定事項）を単一 HTML ダッシュボードに可視化する。「進捗を見える化して」「今の状況をまとめて見せて」で自動適用。/project-dashboard。                                            |
