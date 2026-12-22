@@ -1,19 +1,19 @@
 # /it-pro-writing-jp
 
-日本語の IT 技術文書（README、手順書、設計書、仕様書、API リファレンス、障害報告、UI 文言など）を作成、校正、推敲、査読する。「日本語を校正して」「技術文書をレビューして」「表記を統一して」で自動適用。
+日本語の IT 技術文書（README、手順書、設計書、仕様書、API リファレンス、障害報告、UI 文言など）を作成、推敲、査読する。AWS や Google Cloud についての文書では、各社の日本語ドキュメントの表記に合わせる。「日本語を推敲して」「技術文書をレビューして」「表記を統一して」で自動適用。
 
 |            |                                                                 |
 | ---------- | --------------------------------------------------------------- |
 | 種別       | Claude Code スキル（スクリプト同梱）                            |
 | 導入先     | `~/.claude/skills/it-pro-writing-jp/` または `.claude/skills/it-pro-writing-jp/` |
 | 公開区分   | 🟢 公開可（独自）                                                |
-| 正本       | [yzkn/Claude-it-pro-writing-jp](https://github.com/yzkn/Claude-it-pro-writing-jp)（コミット 192e3e6 時点のコピー） |
+| 正本       | [yzkn/Claude-it-pro-writing-jp](https://github.com/yzkn/Claude-it-pro-writing-jp)（コミット e9b6b88 時点のコピー） |
 
 ## これは何か
 
-[Microsoft の日本語スタイルガイド](https://aka.ms/japanese-styleguide)を基準に、用語、表記、文の組み立てを整える。カタカナ複合語だけは Microsoft の規則と異なり、`アクセストークン` のようにスペースを入れずに書く。
+[Microsoft の日本語スタイルガイド](https://aka.ms/japanese-styleguide)を基準に、用語、表記、文の組み立てを整える。カタカナ複合語だけは Microsoft の規則と異なり、`アクセストークン` のようにスペースを入れずに書く。AWS か Google Cloud を基準にする文書では、各社の日本語ドキュメントの表記に切り替えられる。
 
-スキル本体の規則に加えて、表記を検査するスクリプト（`jp_lint.py`）と、推敲の前後で意味に関わる語の増減を調べるスクリプト（`jp_diff.py`）を同梱する。`jp_lint.py` は、ファイルの編集時に動くフックとしても使える。
+スキル本体の規則に加えて、表記をチェックするスクリプト（`jp_lint.py`）と、推敲の前後で意味に関わる語の増減を調べるスクリプト（`jp_diff.py`）を同梱する。`jp_lint.py` は、ファイルの編集時に動くフックとしても使える。
 
 このスキルは個人が作成したもので、Microsoft などの組織が認定したものではない。
 
@@ -32,22 +32,25 @@ cp -r packages/claude-skill-it-pro-writing-jp/skills/it-pro-writing-jp ~/.claude
 
 ## 使い方
 
-`/it-pro-writing-jp` で明示的に呼び出す。frontmatter の `description` に一致する依頼で自動適用もされる。検査だけを実行することもできる。
+`/it-pro-writing-jp` で明示的に呼び出す。frontmatter の `description` に一致する依頼で自動適用もされる。チェックだけを実行することもできる。
 
 ```sh
 python ~/.claude/skills/it-pro-writing-jp/scripts/jp_lint.py README.md
 python ~/.claude/skills/it-pro-writing-jp/scripts/jp_lint.py --spec 要件定義書.md
+python ~/.claude/skills/it-pro-writing-jp/scripts/jp_lint.py --base aws 手順書.md
 ```
 
 ## 収録ファイル
 
-- `skills/it-pro-writing-jp/SKILL.md`（8.8 KB）
-- `skills/it-pro-writing-jp/references/notation.md`（6.8 KB）
-- `skills/it-pro-writing-jp/references/style-rules.md`（9.0 KB）
-- `skills/it-pro-writing-jp/references/glossary.md`（21.2 KB）
-- `skills/it-pro-writing-jp/references/ux-writing-guidelines.md`（4.8 KB）
+- `skills/it-pro-writing-jp/SKILL.md`（11.3 KB）
+- `skills/it-pro-writing-jp/references/notation.md`（7.0 KB）
+- `skills/it-pro-writing-jp/references/style-rules.md`（10.1 KB）
+- `skills/it-pro-writing-jp/references/glossary.md`（15.2 KB）
+- `skills/it-pro-writing-jp/references/ux-writing-guidelines.md`（5.3 KB）
 - `skills/it-pro-writing-jp/references/extended-standards.md`（3.9 KB）
-- `skills/it-pro-writing-jp/scripts/jp_lint.py`（14.7 KB）
+- `skills/it-pro-writing-jp/references/cloud-vendors.md`（6.9 KB）
+- `skills/it-pro-writing-jp/references/ai-patterns.md`（7.4 KB）
+- `skills/it-pro-writing-jp/scripts/jp_lint.py`（24.8 KB）
 - `skills/it-pro-writing-jp/scripts/jp_diff.py`（8.1 KB）
 - `skills/it-pro-writing-jp/scripts/extract_glossary.py`（2.9 KB）
 - `CLAUDE.md.snippet`（0.6 KB）
